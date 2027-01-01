@@ -13,6 +13,21 @@ def tokenize(text: str) -> list[str]:
     """Simple lowercase alphanumeric tokenizer for BM25 (keeps SKUs like jk19005 intact)."""
     return re.findall(r"[a-z0-9]+", text.lower())
 
+STOPWORDS = {
+    "which", "what", "who", "where", "when", "why", "how",
+    "is", "are", "was", "were", "does", "do", "did", "has", "have",
+    "the", "a", "an", "for", "of", "in", "on", "to", "and", "or",
+    "royal", "enfield", "motorcycle", "motorcycles", "bike", "bikes",
+}
+
+
+def normalize_for_bm25(text: str) -> list[str]:
+    """Normalize text for BM25: split number/unit pairs, hyphens, and drop filler words."""
+    text = text.lower()
+    text = re.sub(r"(\d)([a-z])", r"\1 \2", text)
+    text = re.sub(r"[-/(),:;?]", " ", text)
+    return [tok for tok in text.split() if tok not in STOPWORDS]
+
 
 class HybridRetriever:
     def __init__(self, chunks_path: Path = CHUNKS_PATH):
@@ -20,7 +35,7 @@ class HybridRetriever:
         self.texts = [c["text"] for c in self.chunks]
 
         # 1. Keyword index (BM25)
-        tokenized_corpus = [tokenize(t) for t in self.texts]
+        tokenized_corpus = [normalize_for_bm25(c["text"]) for c in self.chunks]
         self.bm25 = BM25Okapi(tokenized_corpus)
 
         # 2. Vector index (local sentence-transformers)
@@ -30,7 +45,8 @@ class HybridRetriever:
     def search(self, query: str, top_k: int = 3, rrf_k: int = 60) -> list[dict]:
         """Combine BM25 and Vector rankings using Reciprocal Rank Fusion (RRF)."""
         # BM25 ranking
-        bm25_scores = self.bm25.get_scores(tokenize(query))
+        tokenized_query = normalize_for_bm25(query)
+        bm25_scores = self.bm25.get_scores(tokenized_query)
         bm25_ranked = np.argsort(bm25_scores)[::-1]
 
         # Vector cosine similarity ranking
